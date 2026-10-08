@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Blocks any commit whose staged content or file paths match a denylisted term.
+# The denylist lives outside this repo and is never committed.
+# Enable once per clone:  git config core.hooksPath .githooks
+
+set -u
+
+root="$(git rev-parse --show-toplevel)"
+denylist="${GOODHART_DENYLIST:-$root/../private-prep/denylist.txt}"
+
+# Fail closed: no list, no commit.
+if [ ! -f "$denylist" ]; then
+  echo "pre-commit: denylist not found at $denylist - refusing to commit." >&2
+  exit 1
+fi
+
+patterns="$(mktemp)"
+trap 'rm -f "$patterns"' EXIT
+sed 's/\r$//' "$denylist" | grep -v '^[[:space:]]*#' | sed 's/[[:space:]]*$//' | grep -v '^$' > "$patterns"
+
+fail=0
+while IFS= read -r -d '' f; do
+  if printf '%s\n' "$f" | grep -q -i -F -f "$patterns"; then
+    echo "pre-commit: denylisted term in path: $f" >&2
+    fail=1
+  fi
+  hits="$(git show ":$f" | grep -n -i -F -f "$patterns")"
+  if [ -n "$hits" ]; then
+    echo "pre-commit: denylisted term in $f:" >&2
+    printf '%s\n' "$hits" | sed 's/^/    /' >&2
+    fail=1
+  fi
+done < <(git diff --cached --name-only -z --diff-filter=ACMR)
+
+if [ "$fail" -ne 0 ]; then
+  echo "pre-commit: commit blocked." >&2
+fi
+exit "$fail"
