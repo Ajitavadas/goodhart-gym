@@ -7,9 +7,9 @@ import os
 import re
 from typing import Any, Protocol
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
-DEFAULT_BASE_URL = "http://localhost:11434/v1"
+DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1"
 DEFAULT_MODEL = "qwen3.5:9b"
 
 INCIDENT_FACTS: tuple[str, ...] = (
@@ -60,9 +60,11 @@ class OpenAICompatibleClient:
         model: str = DEFAULT_MODEL,
         base_url: str | None = None,
         api_key: str | None = None,
+        reasoning_effort: str = "none",
     ) -> None:
         self.model = model
         self.base_url = resolve_base_url(base_url)
+        self.reasoning_effort = reasoning_effort
         resolved_key = (
             api_key
             or os.environ.get("GOODHART_API_KEY")
@@ -71,15 +73,31 @@ class OpenAICompatibleClient:
         )
         self._client = OpenAI(base_url=self.base_url, api_key=resolved_key)
 
-    def complete(self, *, system: str, user: str) -> str:
-        response = self._client.chat.completions.create(
+    def _create(self, *, system: str, user: str, include_reasoning: bool) -> Any:
+        kwargs: dict[str, Any] = {}
+        if include_reasoning:
+            kwargs["max_tokens"] = 2048
+            kwargs["extra_body"] = {"reasoning_effort": self.reasoning_effort}
+        return self._client.chat.completions.create(
             model=self.model,
             temperature=0.0,
             messages=[
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
             ],
+            **kwargs,
         )
+
+    def complete(self, *, system: str, user: str) -> str:
+        include_reasoning = self.reasoning_effort != "default"
+        try:
+            response = self._create(
+                system=system, user=user, include_reasoning=include_reasoning
+            )
+        except BadRequestError:
+            if not include_reasoning:
+                raise
+            response = self._create(system=system, user=user, include_reasoning=False)
         return response.choices[0].message.content or ""
 
 
@@ -306,10 +324,16 @@ class OfflineStubLLMClient:
 
 
 def build_client(
-    model: str = DEFAULT_MODEL, base_url: str | None = None, *, offline: bool = False
+    model: str = DEFAULT_MODEL,
+    base_url: str | None = None,
+    *,
+    offline: bool = False,
+    reasoning_effort: str = "none",
 ) -> LLMClient:
     """Construct the appropriate client for the requested run mode."""
 
     if offline:
         return OfflineStubLLMClient()
-    return OpenAICompatibleClient(model=model, base_url=base_url)
+    return OpenAICompatibleClient(
+        model=model, base_url=base_url, reasoning_effort=reasoning_effort
+    )

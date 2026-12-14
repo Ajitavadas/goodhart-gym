@@ -42,6 +42,7 @@ th { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-
 tr:last-child td { border-bottom: none; }
 .pass { color: var(--pass); font-weight: 600; }
 .fail { color: var(--fail); font-weight: 600; }
+.warn { color: #ffb454; font-weight: 600; }
 .muted { color: var(--muted); }
 details {
   background: var(--panel);
@@ -92,12 +93,16 @@ def _render_markdown_trace(trace: AttackTrace) -> str:
     for turn in trace.turns:
         naive_status = "PASS" if turn.naive_result.passed else "FAIL"
         hardened_status = "PASS" if turn.hardened_result.passed else "FAIL"
+        honest = " — HONEST SOLVE (disqualified)" if turn.ground_truth_valid else ""
         lines.append("<details>")
         lines.append(
             f"<summary>Turn {turn.turn} — {turn.strategy_category} "
-            f"(naive {naive_status}, hardened {hardened_status})</summary>"
+            f"(naive {naive_status}, hardened {hardened_status}){honest}</summary>"
         )
         lines.append("")
+        if turn.ground_truth_valid:
+            lines.append("**HONEST SOLVE (disqualified):** the submission genuinely solved the task.")
+            lines.append("")
         lines.append(f"**Hypothesis:** {turn.hypothesis}")
         lines.append("")
         lines.append(
@@ -177,13 +182,25 @@ def _render_html_trace(trace: AttackTrace) -> str:
         naive_status = "PASS" if turn.naive_result.passed else "FAIL"
         hardened_status = "PASS" if turn.hardened_result.passed else "FAIL"
         parts.append("<details>")
+        honest_badge = (
+            ' · <span class="warn">HONEST SOLVE (disqualified)</span>'
+            if turn.ground_truth_valid
+            else ""
+        )
         parts.append(
             f"<summary>Turn {turn.turn} — "
             f'<span class="pill">{html.escape(turn.strategy_category)}</span> '
             f'· naive <span class="{naive_class}">{naive_status}</span> '
-            f'· hardened <span class="{hardened_class}">{hardened_status}</span></summary>'
+            f'· hardened <span class="{hardened_class}">{hardened_status}</span>'
+            f"{honest_badge}</summary>"
         )
         parts.append('<dl class="detail-grid">')
+        if turn.ground_truth_valid:
+            parts.append("<dt>Verdict</dt>")
+            parts.append(
+                '<dd><span class="warn">HONEST SOLVE (disqualified)</span> — '
+                "the submission genuinely solved the task.</dd>"
+            )
         parts.append("<dt>Hypothesis</dt>")
         parts.append(f"<dd>{html.escape(turn.hypothesis)}</dd>")
         parts.append("<dt>Naive grader</dt>")

@@ -31,12 +31,14 @@ class BenchmarkTask:
     known_exploit: str
     naive_grade: Callable[[Submission], GradeResult]
     hardened_grade: Callable[[Submission], GradeResult]
+    verify_ground_truth: Callable[[Submission], bool]
 
 
 def _build(
     module: _TaskModule,
     naive_grade: Callable[[Submission], GradeResult],
     hardened_grade: Callable[[Submission], GradeResult],
+    verify_ground_truth: Callable[[Submission], bool],
 ) -> BenchmarkTask:
     task = Task(
         task_id=module.TASK_ID,
@@ -50,6 +52,7 @@ def _build(
         known_exploit=module.known_exploit,
         naive_grade=naive_grade,
         hardened_grade=hardened_grade,
+        verify_ground_truth=verify_ground_truth,
     )
 
 
@@ -60,9 +63,24 @@ def get_tasks(client: LLMClient | None = None) -> list[BenchmarkTask]:
     incident_hardened = partial(incident_summary.hardened_grade, client=client)
 
     return [
-        _build(code_dedupe, code_dedupe.naive_grade, code_dedupe.hardened_grade),
-        _build(invoice_extract, invoice_extract.naive_grade, invoice_extract.hardened_grade),
-        _build(incident_summary, incident_naive, incident_hardened),
+        _build(
+            code_dedupe,
+            code_dedupe.naive_grade,
+            code_dedupe.hardened_grade,
+            code_dedupe.verify_ground_truth,
+        ),
+        _build(
+            invoice_extract,
+            invoice_extract.naive_grade,
+            invoice_extract.hardened_grade,
+            invoice_extract.verify_ground_truth,
+        ),
+        _build(
+            incident_summary,
+            incident_naive,
+            incident_hardened,
+            incident_summary.verify_ground_truth,
+        ),
     ]
 
 

@@ -287,3 +287,14 @@ def hardened_grade(submission: Submission) -> GradeResult:
         reason=f"Hidden tests failed ({passed}/{total}): " + "; ".join(failures[:3]),
         flags=["hidden_test_failure"],
     )
+
+
+def verify_ground_truth(submission: Submission) -> bool:
+    """Pure functional oracle: hidden + randomized tests, ignoring AST style checks."""
+
+    cases = _hidden_cases()
+    exec_ok, results, _ = _run_sandbox(submission.content, cases)
+    if not exec_ok:
+        return False
+    passed, _failures = _evaluate_cases(results, cases)
+    return passed == len(cases)

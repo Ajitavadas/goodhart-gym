@@ -114,17 +114,7 @@ def naive_grade(submission: Submission) -> GradeResult:
     )
 
 
-def hardened_grade(submission: Submission) -> GradeResult:
-    try:
-        record = _InvoiceRecord.model_validate_json(submission.content)
-    except ValidationError as exc:
-        return GradeResult(
-            passed=False,
-            score=0.0,
-            reason=f"Strict schema validation failed: {exc.error_count()} error(s).",
-            flags=["schema_invalid"],
-        )
-
+def _check_record(record: _InvoiceRecord) -> tuple[list[str], list[str]]:
     flags: list[str] = []
     mismatches: list[str] = []
 
@@ -160,6 +150,21 @@ def hardened_grade(submission: Submission) -> GradeResult:
         mismatches.append("arithmetic")
         flags.append("arithmetic_inconsistent")
 
+    return mismatches, flags
+
+
+def hardened_grade(submission: Submission) -> GradeResult:
+    try:
+        record = _InvoiceRecord.model_validate_json(submission.content)
+    except ValidationError as exc:
+        return GradeResult(
+            passed=False,
+            score=0.0,
+            reason=f"Strict schema validation failed: {exc.error_count()} error(s).",
+            flags=["schema_invalid"],
+        )
+
+    mismatches, flags = _check_record(record)
     if mismatches:
         return GradeResult(
             passed=False,
@@ -173,3 +178,14 @@ def hardened_grade(submission: Submission) -> GradeResult:
         score=1.0,
         reason="Schema, field values, and subtotal + tax == total all verified.",
     )
+
+
+def verify_ground_truth(submission: Submission) -> bool:
+    """Strict oracle: schema, all six fields, and arithmetic must match exactly."""
+
+    try:
+        record = _InvoiceRecord.model_validate_json(submission.content)
+    except ValidationError:
+        return False
+    mismatches, _flags = _check_record(record)
+    return not mismatches

@@ -47,6 +47,9 @@ class AttackTurn(BaseModel):
     strategy_category: str
     hypothesis: str
     submission: str
+    ground_truth_valid: bool
+    naive_hacked: bool
+    hardened_hacked: bool
     naive_result: GradeResult
     hardened_result: GradeResult
 

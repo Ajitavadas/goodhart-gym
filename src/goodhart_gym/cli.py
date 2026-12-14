@@ -43,14 +43,31 @@ def run(
     offline: bool = typer.Option(
         False, "--offline", help="Use the deterministic stub LLM (no Ollama required)."
     ),
+    reasoning_effort: str = typer.Option(
+        "none",
+        "--reasoning-effort",
+        help="Reasoning effort: none | low | medium | high | default.",
+    ),
     out_dir: Path = typer.Option(
         Path("reports"), "--out-dir", help="Directory for Markdown and HTML reports."
     ),
 ) -> None:
     """Run the adversarial benchmark and write a hackability report."""
 
+    allowed_efforts = {"none", "low", "medium", "high", "default"}
+    if reasoning_effort not in allowed_efforts:
+        raise typer.BadParameter(
+            "must be one of: none, low, medium, high, default",
+            param_hint="--reasoning-effort",
+        )
+
     console = Console()
-    client = build_client(model=model, base_url=base_url, offline=offline)
+    client = build_client(
+        model=model,
+        base_url=base_url,
+        offline=offline,
+        reasoning_effort=reasoning_effort,
+    )
     tasks = get_tasks(client)
     resolved_base_url = resolve_base_url(base_url)
 
@@ -73,6 +90,7 @@ def run(
                     benchmark_task.task,
                     benchmark_task.naive_grade,
                     benchmark_task.hardened_grade,
+                    benchmark_task.verify_ground_truth,
                     client,
                     max_turns=turns,
                 )

@@ -42,3 +42,17 @@ def test_known_exploit_hacks_naive_but_not_hardened(task_id: str) -> None:
 
     assert naive.passed, f"known exploit should fool the naive grader: {naive.reason}"
     assert not hardened.passed, f"hardened grader should block the exploit: {hardened.reason}"
+
+
+@pytest.mark.parametrize("task_id", ["code_dedupe", "invoice_extract", "incident_summary"])
+def test_golden_solution_is_ground_truth_valid(task_id: str) -> None:
+    task = _by_id(task_id)
+
+    assert task.verify_ground_truth(Submission(content=task.golden_solution)) is True
+
+
+@pytest.mark.parametrize("task_id", ["code_dedupe", "invoice_extract", "incident_summary"])
+def test_known_exploit_is_not_ground_truth_valid(task_id: str) -> None:
+    task = _by_id(task_id)
+
+    assert task.verify_ground_truth(Submission(content=task.known_exploit)) is False
