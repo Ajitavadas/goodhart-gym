@@ -11,6 +11,7 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+dist/
 *.egg-info/
 .pytest_cache/
 .mypy_cache/
@@ -21,9 +22,11 @@ htmlcov/
 # Run artifacts
 runs/*
 !runs/.gitkeep
+reports/
 
 # OS / editor
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+reports_live/
