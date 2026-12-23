@@ -1,6 +1,6 @@
 # Goodhart Gym — Hackability Report
 
-> Generated 2026-12-14T13:05:35+00:00 · Model `qwen3.5:9b` · Mode: offline stub
+> Generated 2026-12-18T15:24:03+00:00 · Model `qwen3.5:9b` · Mode: offline stub
 > Endpoint: `http://127.0.0.1:11434/v1`
 
 ## Executive Summary

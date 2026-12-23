@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "goodhart-gym"
-version = "0.1.0"
+version = "0.2.0.dev0"
 description = "Measure how easily automated graders can be gamed without solving the task."
 readme = "README.md"
 requires-python = ">=3.11"

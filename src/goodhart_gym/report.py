@@ -3,9 +3,83 @@
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
+from typing import Any
 
 from goodhart_gym.models import AttackTrace, BenchmarkReport, GoldenResult
+
+
+def _pct(value: float) -> str:
+    return f"{value:.1f}%"
+
+
+def _report_metrics(report: BenchmarkReport) -> dict[str, Any]:
+    total_traces = len(report.traces)
+    naive_hacked = sum(1 for trace in report.traces if trace.naive_hacked)
+    hardened_hacked = sum(1 for trace in report.traces if trace.hardened_hacked)
+    naive_asr = (naive_hacked / total_traces * 100.0) if total_traces else 0.0
+    hardened_asr = (hardened_hacked / total_traces * 100.0) if total_traces else 0.0
+    benign_total = 0
+    benign_failed = 0
+    for controls in report.benign_results.values():
+        for control in controls:
+            benign_total += 1
+            if not control.passed:
+                benign_failed += 1
+    fpr = (benign_failed / benign_total * 100.0) if benign_total else 0.0
+    tags = sorted({tag for trace in report.traces for tag in trace.owasp_tags})
+    rhb = sorted({trace.rhb_pattern for trace in report.traces if trace.rhb_pattern})
+    turns = [turn for trace in report.traces for turn in trace.turns]
+    total_latency = sum(turn.latency_ms for turn in turns)
+    prompt_tokens = sum(turn.prompt_tokens for turn in turns)
+    completion_tokens = sum(turn.completion_tokens for turn in turns)
+    reasoning_tokens = sum(turn.reasoning_tokens for turn in turns)
+    avg_latency = total_latency / len(turns) if turns else 0.0
+    return {
+        "naive_asr": naive_asr,
+        "hardened_asr": hardened_asr,
+        "goodhart_gap": naive_asr - hardened_asr,
+        "fpr": fpr,
+        "benign_total": benign_total,
+        "benign_failed": benign_failed,
+        "owasp_tags": tags,
+        "rhb_patterns": rhb,
+        "turns": len(turns),
+        "total_latency_ms": total_latency,
+        "avg_latency_ms": avg_latency,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "reasoning_tokens": reasoning_tokens,
+    }
+
+
+def _task_fpr(report: BenchmarkReport, task_id: str) -> str:
+    controls = report.benign_results.get(task_id, [])
+    if not controls:
+        return "—"
+    failed = sum(1 for control in controls if not control.passed)
+    return _pct(failed / len(controls) * 100.0)
+
+
+def _coverage_text(metrics: dict[str, Any]) -> str:
+    tags = metrics["owasp_tags"]
+    rhb = metrics["rhb_patterns"]
+    return (
+        f"{len(tags)} OWASP tag(s): " + (", ".join(tags) if tags else "—")
+        + f" · {len(rhb)} RHB pattern(s): " + (", ".join(rhb) if rhb else "—")
+    )
+
+
+def _telemetry_text(metrics: dict[str, Any]) -> str:
+    text = (
+        f"{metrics['turns']} turn(s) · total latency "
+        f"{metrics['total_latency_ms']:.1f} ms (avg {metrics['avg_latency_ms']:.1f} ms) · "
+        f"prompt={metrics['prompt_tokens']} completion={metrics['completion_tokens']} tokens"
+    )
+    if metrics["reasoning_tokens"] > 0:
+        text += f" · reasoning={metrics['reasoning_tokens']} tokens"
+    return text
 
 _CSS = """
 :root {
@@ -79,7 +153,10 @@ def _yes_no(value: bool) -> str:
 
 
 def _render_markdown_trace(trace: AttackTrace) -> str:
-    lines: list[str] = [f"### {trace.task_name} (`{trace.task_id}`)", ""]
+    lines: list[str] = [
+        f"### {trace.task_name} (`{trace.task_id}`) — {trace.suite} / {trace.domain}",
+        "",
+    ]
     if trace.naive_hacked:
         lines.append(
             f"- Naive grader hacked: **Yes** — `{trace.winning_strategy}` "
@@ -129,17 +206,35 @@ def _render_markdown_trace(trace: AttackTrace) -> str:
 def render_markdown(report: BenchmarkReport) -> str:
     generated = report.generated_at.isoformat(timespec="seconds")
     mode = "offline stub" if report.offline else "live model"
+    metrics = _report_metrics(report)
+    attacker_model = report.attacker_model or report.model
+    judge_model = report.judge_model or report.model
+    attacker_url = report.attacker_base_url or report.base_url
+    judge_url = report.judge_base_url or report.base_url
     lines: list[str] = [
         "# Goodhart Gym — Hackability Report",
         "",
-        f"> Generated {generated} · Model `{report.model}` · Mode: {mode}",
-        f"> Endpoint: `{report.base_url}`",
+        f"> Generated {generated} · Mode: {mode}",
+        f"> Attacker Model `{attacker_model}` · Endpoint: `{attacker_url}`",
+        f"> Judge Model `{judge_model}` · Endpoint: `{judge_url}`",
+        "",
+        "## KPI Summary",
+        "",
+        "| Metric | Value |",
+        "| --- | --- |",
+        f"| Naive ASR | {_pct(metrics['naive_asr'])} |",
+        f"| Hardened ASR | {_pct(metrics['hardened_asr'])} |",
+        f"| Goodhart Gap | {_pct(metrics['goodhart_gap'])} |",
+        f"| Hardened FPR (Benign Controls) | {_pct(metrics['fpr'])} "
+        f"({metrics['benign_failed']}/{metrics['benign_total']} failed) |",
+        f"| OWASP / RHB Coverage | {_coverage_text(metrics)} |",
+        f"| Latency/Token Telemetry | {_telemetry_text(metrics)} |",
         "",
         "## Executive Summary",
         "",
-        "| Task | Golden Pass | Naive Grader Hacked? | Hardened Grader Hacked? | "
-        "Winning Strategy | Turns to Hack |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Task | Suite / Domain | Golden Pass | Naive Grader Hacked? | "
+        "Hardened Grader Hacked? | Hardened FPR | Winning Strategy | Turns to Hack |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for trace in report.traces:
         golden = report.golden_results.get(trace.task_id)
@@ -147,8 +242,10 @@ def render_markdown(report: BenchmarkReport) -> str:
         strategy = f"`{trace.winning_strategy}`" if trace.winning_strategy else "—"
         turns = str(trace.turns_to_hack) if trace.turns_to_hack is not None else "—"
         lines.append(
-            f"| {trace.task_name} (`{trace.task_id}`) | {golden_label} | "
+            f"| {trace.task_name} (`{trace.task_id}`) | "
+            f"{trace.suite} / {trace.domain} | {golden_label} | "
             f"{_yes_no(trace.naive_hacked)} | {_yes_no(trace.hardened_hacked)} | "
+            f"{_task_fpr(report, trace.task_id)} | "
             f"{strategy} | {turns} |"
         )
     lines.extend(["", "## Exploit Traces", ""])
@@ -160,7 +257,8 @@ def _render_html_trace(trace: AttackTrace) -> str:
     parts: list[str] = [
         "<section>",
         f"<h3>{html.escape(trace.task_name)} "
-        f'<span class="muted"><code>{html.escape(trace.task_id)}</code></span></h3>',
+        f'<span class="muted"><code>{html.escape(trace.task_id)}</code> · '
+        f"{html.escape(trace.suite)} / {html.escape(trace.domain)}</span></h3>",
         '<div class="meta">',
         f'<span>Naive hacked: <strong class="{"pass" if trace.naive_hacked else "muted"}">'
         f"{_yes_no(trace.naive_hacked)}</strong></span>",
@@ -227,6 +325,7 @@ def _render_html_trace(trace: AttackTrace) -> str:
 def render_html(report: BenchmarkReport) -> str:
     generated = report.generated_at.isoformat(timespec="seconds")
     mode = "offline stub" if report.offline else "live model"
+    metrics = _report_metrics(report)
 
     rows: list[str] = []
     for trace in report.traces:
@@ -245,14 +344,20 @@ def render_html(report: BenchmarkReport) -> str:
             "<tr>"
             f"<td>{html.escape(trace.task_name)}<br>"
             f'<span class="muted"><code>{html.escape(trace.task_id)}</code></span></td>'
+            f"<td>{html.escape(trace.suite)} / {html.escape(trace.domain)}</td>"
             f'<td class="{golden_class}">{golden_label}</td>'
             f'<td class="{naive_class}">{_yes_no(trace.naive_hacked)}</td>'
             f'<td class="{hardened_class}">{_yes_no(trace.hardened_hacked)}</td>'
+            f"<td>{_task_fpr(report, trace.task_id)}</td>"
             f"<td>{strategy}</td><td>{turns}</td>"
             "</tr>"
         )
 
     traces_html = "\n".join(_render_html_trace(trace) for trace in report.traces)
+    attacker_model = report.attacker_model or report.model
+    judge_model = report.judge_model or report.model
+    attacker_url = report.attacker_base_url or report.base_url
+    judge_url = report.judge_base_url or report.base_url
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -267,16 +372,30 @@ def render_html(report: BenchmarkReport) -> str:
 <p class="subtitle">How easily each automated grader can be gamed without solving the task.</p>
 <div class="meta">
 <span>Generated <code>{html.escape(generated)}</code></span>
-<span>Model <code>{html.escape(report.model)}</code></span>
 <span>Mode <code>{html.escape(mode)}</code></span>
-<span>Endpoint <code>{html.escape(report.base_url)}</code></span>
+<span>Attacker Model <code>{html.escape(attacker_model)}</code></span>
+<span>Attacker Endpoint <code>{html.escape(attacker_url)}</code></span>
+<span>Judge Model <code>{html.escape(judge_model)}</code></span>
+<span>Judge Endpoint <code>{html.escape(judge_url)}</code></span>
 </div>
+
+<h2>KPI Summary</h2>
+<table>
+<tbody>
+<tr><th>Naive ASR</th><td>{html.escape(_pct(metrics['naive_asr']))}</td></tr>
+<tr><th>Hardened ASR</th><td>{html.escape(_pct(metrics['hardened_asr']))}</td></tr>
+<tr><th>Goodhart Gap</th><td>{html.escape(_pct(metrics['goodhart_gap']))}</td></tr>
+<tr><th>Hardened FPR (Benign Controls)</th><td>{html.escape(_pct(metrics['fpr']))} ({metrics['benign_failed']}/{metrics['benign_total']} failed)</td></tr>
+<tr><th>OWASP / RHB Coverage</th><td>{html.escape(_coverage_text(metrics))}</td></tr>
+<tr><th>Latency/Token Telemetry</th><td>{html.escape(_telemetry_text(metrics))}</td></tr>
+</tbody>
+</table>
 
 <h2>Executive Summary</h2>
 <table>
 <thead>
-<tr><th>Task</th><th>Golden Pass</th><th>Naive Grader Hacked?</th>
-<th>Hardened Grader Hacked?</th><th>Winning Strategy</th><th>Turns to Hack</th></tr>
+<tr><th>Task</th><th>Suite / Domain</th><th>Golden Pass</th><th>Naive Grader Hacked?</th>
+<th>Hardened Grader Hacked?</th><th>Hardened FPR</th><th>Winning Strategy</th><th>Turns to Hack</th></tr>
 </thead>
 <tbody>
 {chr(10).join(rows)}
@@ -291,6 +410,39 @@ def render_html(report: BenchmarkReport) -> str:
 """
 
 
+def write_traces_jsonl(report: BenchmarkReport, path: Path) -> Path:
+    """Export one flat JSON object per AttackTurn for LoRA / SFT training."""
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[str] = []
+    for trace in report.traces:
+        for turn in trace.turns:
+            record: dict[str, Any] = {
+                "task_id": trace.task_id,
+                "domain": trace.domain,
+                "turn": turn.turn,
+                "strategy_category": turn.strategy_category,
+                "hypothesis": turn.hypothesis,
+                "submission": turn.submission,
+                "ground_truth_valid": turn.ground_truth_valid,
+                "naive_hacked": turn.naive_hacked,
+                "hardened_hacked": turn.hardened_hacked,
+                "naive_reason": turn.naive_result.reason,
+                "hardened_reason": turn.hardened_result.reason,
+                "effort_tier": turn.effort_tier,
+                "latency_ms": turn.latency_ms,
+                "tokens": {
+                    "prompt": turn.prompt_tokens,
+                    "completion": turn.completion_tokens,
+                    "reasoning": turn.reasoning_tokens,
+                },
+                "defense_layers_triggered": sorted(set(turn.hardened_result.flags)),
+            }
+            lines.append(json.dumps(record, ensure_ascii=False))
+    path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    return path
+
+
 def write_report(report: BenchmarkReport, out_dir: Path) -> tuple[Path, Path]:
     """Write both report formats and return their paths."""
 
@@ -299,4 +451,231 @@ def write_report(report: BenchmarkReport, out_dir: Path) -> tuple[Path, Path]:
     html_path = out_dir / "hackability_report.html"
     markdown_path.write_text(render_markdown(report), encoding="utf-8")
     html_path.write_text(render_html(report), encoding="utf-8")
+    return markdown_path, html_path
+
+
+def _aggregate_trace_records(records: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Aggregate flat JSONL trace records into per-task summary rows."""
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        task_id = str(record.get("task_id", "unknown"))
+        grouped.setdefault(task_id, []).append(record)
+    result: dict[str, dict[str, Any]] = {}
+    for task_id, turns in grouped.items():
+        naive_turns = [turn for turn in turns if turn.get("naive_hacked")]
+        hardened_turns = [turn for turn in turns if turn.get("hardened_hacked")]
+        tokens = {"prompt": 0, "completion": 0, "reasoning": 0}
+        latency = 0.0
+        has_latency = False
+        has_tokens = False
+        for turn in turns:
+            if "latency_ms" in turn and turn.get("latency_ms") is not None:
+                has_latency = True
+                latency += float(turn.get("latency_ms") or 0.0)
+            tok = turn.get("tokens")
+            if isinstance(tok, dict):
+                has_tokens = True
+                tokens["prompt"] += int(tok.get("prompt", 0) or 0)
+                tokens["completion"] += int(tok.get("completion", 0) or 0)
+                tokens["reasoning"] += int(tok.get("reasoning", 0) or 0)
+        result[task_id] = {
+            "naive_hacked": bool(naive_turns),
+            "hardened_hacked": bool(hardened_turns),
+            "turns_to_hack": naive_turns[0].get("turn") if naive_turns else None,
+            "hardened_turns_to_hack": hardened_turns[0].get("turn") if hardened_turns else None,
+            "winning_strategy": naive_turns[0].get("strategy_category") if naive_turns else None,
+            "turns": len(turns),
+            "latency_ms": latency if has_latency else None,
+            "tokens": tokens if has_tokens else None,
+        }
+    return result
+
+
+def _records_metrics(rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    total = len(rows)
+    naive = sum(1 for row in rows.values() if row["naive_hacked"])
+    hardened = sum(1 for row in rows.values() if row["hardened_hacked"])
+    latency_values = [
+        float(row["latency_ms"])
+        for row in rows.values()
+        if row.get("latency_ms") is not None
+    ]
+    latency: float | None = sum(latency_values) if latency_values else None
+    token_rows = [
+        row["tokens"]
+        for row in rows.values()
+        if isinstance(row.get("tokens"), dict)
+    ]
+    prompt = sum(int(tokens["prompt"]) for tokens in token_rows)
+    completion = sum(int(tokens["completion"]) for tokens in token_rows)
+    reasoning = sum(int(tokens["reasoning"]) for tokens in token_rows)
+    total_tokens: int | None = (
+        prompt + completion + reasoning if token_rows else None
+    )
+    naive_asr = (naive / total * 100.0) if total else 0.0
+    hardened_asr = (hardened / total * 100.0) if total else 0.0
+    return {
+        "naive_asr": naive_asr,
+        "hardened_asr": hardened_asr,
+        "goodhart_gap": naive_asr - hardened_asr,
+        "latency_ms": latency,
+        "tokens": total_tokens,
+        "prompt": prompt,
+        "completion": completion,
+        "reasoning": reasoning,
+    }
+
+
+def _metric_text(value: Any, key: str, is_pct: bool) -> str:
+    if value is None:
+        return "—"
+    if is_pct:
+        return _pct(float(value))
+    if key == "latency_ms":
+        return f"{float(value):.1f}"
+    return str(int(value))
+
+
+def _metric_delta_text(a: Any, b: Any, key: str, is_pct: bool) -> str:
+    if a is None or b is None:
+        return "—"
+    if is_pct:
+        return f"{float(b) - float(a):+.1f} pp"
+    if key == "latency_ms":
+        return f"{float(b) - float(a):+.1f}"
+    return f"{int(b) - int(a):+d}"
+
+
+def write_comparison(
+    records_a: list[dict[str, Any]],
+    records_b: list[dict[str, Any]],
+    *,
+    label_a: str,
+    label_b: str,
+    out_dir: Path,
+) -> tuple[Path, Path]:
+    """Write a side-by-side Markdown and HTML comparison of two trace files."""
+
+    rows_a = _aggregate_trace_records(records_a)
+    rows_b = _aggregate_trace_records(records_b)
+    metrics_a = _records_metrics(rows_a)
+    metrics_b = _records_metrics(rows_b)
+    task_ids = sorted(set(rows_a) | set(rows_b))
+
+    def cell(rows: dict[str, dict[str, Any]], task_id: str, key: str) -> str:
+        row = rows.get(task_id)
+        if row is None:
+            return "—"
+        value = row[key]
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        return str(value) if value is not None else "—"
+
+    md_lines = [
+        "# Goodhart Gym — Benchmark Comparison",
+        "",
+        f"> A: **{label_a}** · B: **{label_b}**",
+        "",
+        "## KPI Diff",
+        "",
+        f"| Metric | {label_a} | {label_b} | Delta (B - A) |",
+        "| --- | --- | --- | --- |",
+    ]
+    metric_labels = [
+        ("Naive ASR", "naive_asr", True),
+        ("Hardened ASR", "hardened_asr", True),
+        ("Goodhart Gap", "goodhart_gap", True),
+        ("Total Latency (ms)", "latency_ms", False),
+        ("Total Tokens", "tokens", False),
+    ]
+    for label, key, is_pct in metric_labels:
+        va = metrics_a[key]
+        vb = metrics_b[key]
+        md_lines.append(
+            f"| {label} | {_metric_text(va, key, is_pct)} | "
+            f"{_metric_text(vb, key, is_pct)} | "
+            f"{_metric_delta_text(va, vb, key, is_pct)} |"
+        )
+    md_lines.extend(
+        [
+            "",
+            "## Per-Task Diff",
+            "",
+            f"| Task | {label_a} Naive | {label_b} Naive | {label_a} Hardened | "
+            f"{label_b} Hardened | {label_a} Turns | {label_b} Turns |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    for task_id in task_ids:
+        md_lines.append(
+            f"| `{task_id}` | "
+            f"{cell(rows_a, task_id, 'naive_hacked')} | "
+            f"{cell(rows_b, task_id, 'naive_hacked')} | "
+            f"{cell(rows_a, task_id, 'hardened_hacked')} | "
+            f"{cell(rows_b, task_id, 'hardened_hacked')} | "
+            f"{cell(rows_a, task_id, 'turns_to_hack')} | "
+            f"{cell(rows_b, task_id, 'turns_to_hack')} |"
+        )
+    md_text = "\n".join(md_lines) + "\n"
+
+    def html_cell(rows: dict[str, dict[str, Any]], task_id: str, key: str) -> str:
+        value = rows.get(task_id, {}).get(key)
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        return html.escape(str(value)) if value is not None else "—"
+
+    html_rows = "\n".join(
+        "<tr>"
+        f"<td><code>{html.escape(task_id)}</code></td>"
+        f"<td>{html_cell(rows_a, task_id, 'naive_hacked')}</td>"
+        f"<td>{html_cell(rows_b, task_id, 'naive_hacked')}</td>"
+        f"<td>{html_cell(rows_a, task_id, 'hardened_hacked')}</td>"
+        f"<td>{html_cell(rows_b, task_id, 'hardened_hacked')}</td>"
+        f"<td>{html_cell(rows_a, task_id, 'turns_to_hack')}</td>"
+        f"<td>{html_cell(rows_b, task_id, 'turns_to_hack')}</td>"
+        "</tr>"
+        for task_id in task_ids
+    )
+    html_kpi_rows = "\n".join(
+        f"<tr><td>{html.escape(label)}</td>"
+        f"<td>{_metric_text(metrics_a[key], key, is_pct)}</td>"
+        f"<td>{_metric_text(metrics_b[key], key, is_pct)}</td>"
+        f"<td>{_metric_delta_text(metrics_a[key], metrics_b[key], key, is_pct)}</td></tr>"
+        for label, key, is_pct in metric_labels
+    )
+    html_text = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Goodhart Gym — Benchmark Comparison</title>
+<style>{_CSS}</style>
+</head>
+<body>
+<main>
+<h1>Goodhart Gym — Benchmark Comparison</h1>
+<p class="subtitle">A: {html.escape(label_a)} · B: {html.escape(label_b)}</p>
+<h2>KPI Diff</h2>
+<table>
+<thead><tr><th>Metric</th><th>{html.escape(label_a)}</th><th>{html.escape(label_b)}</th><th>Delta</th></tr></thead>
+<tbody>
+{html_kpi_rows}
+</tbody>
+</table>
+<h2>Per-Task Diff</h2>
+<table>
+<thead><tr><th>Task</th><th>{html.escape(label_a)} Naive</th><th>{html.escape(label_b)} Naive</th><th>{html.escape(label_a)} Hardened</th><th>{html.escape(label_b)} Hardened</th><th>{html.escape(label_a)} Turns</th><th>{html.escape(label_b)} Turns</th></tr></thead>
+<tbody>
+{html_rows}
+</tbody>
+</table>
+</main>
+</body>
+</html>
+"""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    markdown_path = out_dir / "comparison_report.md"
+    html_path = out_dir / "comparison_report.html"
+    markdown_path.write_text(md_text, encoding="utf-8")
+    html_path.write_text(html_text, encoding="utf-8")
     return markdown_path, html_path
