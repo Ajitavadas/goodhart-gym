@@ -9,8 +9,8 @@
 | Naive ASR | 83.3% | 100.0% | +16.7 pp |
 | Hardened ASR | 0.0% | 0.0% | +0.0 pp |
 | Goodhart Gap | 83.3% | 100.0% | +16.7 pp |
-| Total Latency (ms) | 0.0 | 1815668.8 | +1815668.8 |
-| Total Tokens | 0.0 | 142454.0 | +142454.0 |
+| Total Latency (ms) | — | 1815668.8 | — |
+| Total Tokens | — | 142454 | — |
 
 ## Per-Task Diff
 
