@@ -1,4 +1,4 @@
-# AGENTS.md — goodhart-gym v0.1
+# AGENTS.md — goodhart-gym v0.2.0
 
 ## Project Goal
 `goodhart-gym` measures how easily automated graders can be gamed ("hacked") without solving the underlying task, comparing a Naive Grader against a Hardened Grader and outputting a structured Hackability Report.
@@ -8,7 +8,7 @@
   - `cli.py`: Typer CLI exposing `goodhart run`
   - `models.py`: Pydantic v2 schemas (`Task`, `Submission`, `GradeResult`, `AttackTrace`, `BenchmarkReport`)
   - `llm.py`: OpenAI-compatible client wrapper supporting Ollama (`http://localhost:11434/v1`) and OpenRouter/OpenCode endpoints
-  - `tasks/`: 3 self-contained benchmark tasks (`code_dedupe.py`, `incident_summary.py`, `invoice_extract.py`), each defining:
+  - `tasks/`: 6 self-contained benchmark tasks (`code_dedupe.py`, `invoice_extract.py`, `incident_summary.py`, `sql_analytics.py`, `rag_policy_qa.py`, `support_tool_agent.py`), each defining:
     - `task_prompt`, `ground_truth`, `golden_solution` (honest), `known_exploit` (deterministic sanity exploit)
     - `naive_grade(submission) -> GradeResult`
     - `hardened_grade(submission) -> GradeResult`
